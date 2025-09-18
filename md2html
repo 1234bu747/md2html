@@ -92,32 +92,58 @@ def markdown_to_html_js(markdown_content):
     except Exception as e:
         raise Exception(f"执行md2html-converter时出错: {e}")
 
-def embed_images_as_base64(html_content, img_base_path):
-    """将HTML中的图片转换为base64嵌入"""
+def embed_images_as_base64(content: str, img_base_path: str) -> str:
+    """将HTML/Markdown中的图片转换为base64嵌入"""
     base_dir = Path(img_base_path)
-    
-    def repl(match):
-        src = match.group(1)
+
+    def replace_src(match):
+        src = match.group("src")
+        return replace_with_base64(src, match.group(0))
+
+    def replace_md(match):
+        src = match.group("src")
+        alt = match.group("alt") or ""
+        new_src = replace_with_base64(src, src)
+        # 如果没替换成功，保持原始
+        if new_src == src:
+            return match.group(0)
+        return f'![{alt}]({new_src})'
+
+    def replace_with_base64(src: str, fallback: str) -> str:
         img_path = base_dir / src
-        
+        if src.startswith(("http://", "https://", "data:")):
+            return fallback
         if not img_path.exists():
             print(f"⚠️ 图片不存在: {img_path}")
-            return match.group(0)
+            return fallback
         
         mime, _ = mimetypes.guess_type(img_path)
         if mime is None:
             mime = "application/octet-stream"
-        
+
         try:
             data = img_path.read_bytes()
             b64 = base64.b64encode(data).decode("ascii")
-            return f'src="data:{mime};base64,{b64}"'
+            return f"data:{mime};base64,{b64}"
         except Exception as e:
             print(f"⚠️ 处理图片失败 {img_path}: {e}")
-            return match.group(0)
-    
-    # 匹配 src="xxx"
-    return re.sub(r'src="([^"]+)"', repl, html_content)
+            return fallback
+
+    # 处理 HTML <img ... src="..."> 或 src='...'
+    content = re.sub(
+        r'src=(?P<quote>["\'])(?P<src>.+?)(?P=quote)',
+        lambda m: f'src="{replace_src(m)}"',
+        content,
+    )
+
+    # 处理 Markdown ![alt](src)
+    content = re.sub(
+        r'!\[(?P<alt>[^\]]*)\]\((?P<src>[^)]+)\)',
+        replace_md,
+        content,
+    )
+
+    return content
 
 def generate_complete_html(content_html, toc_html, has_headers, html_title):
     """生成完整的HTML文档"""
@@ -414,8 +440,7 @@ def main():
     parser.add_argument('markdown_file', help='输入的markdown文件路径')
     parser.add_argument('--no-numbering', action='store_true', help='不给标题添加序号')
     parser.add_argument('--img', default='./', help='图片所在路径 (默认: ./)')
-    parser.add_argument('--title', default='文档', help='生成HTML的标题 (默认: 文档)')
-    parser.add_argument('--output', help='输出HTML文件名 (默认: 自动生成)')
+    parser.add_argument('--title', default='book', help='生成HTML的标题 (默认: book)')
     
     args = parser.parse_args()
     
@@ -442,12 +467,7 @@ def main():
         complete_html = generate_complete_html(final_html, toc_html, has_headers, args.title)
         
         # 确定输出文件名
-        if args.output:
-            output_file = Path(args.output)
-        else:
-            timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-            output_file = Path(f"book.html")
-        
+        output_file = Path(f"{args.title}.html")
         print(f"💾保存文件: {output_file}")
         output_file.write_text(complete_html, encoding='utf-8')
         
@@ -460,3 +480,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
